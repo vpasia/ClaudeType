@@ -18,6 +18,39 @@ const MAX_REVERT_ROUNDS = 3;
 const live = new Set<TypingController>();
 let typeOverride: vscode.Disposable | undefined;
 
+// A held Tab keeps repeating after the last line is skipped. For this long after each Tab press (skip
+// or swallowed), Tab is swallowed outside a session and can't skip in a session that opened meanwhile.
+// Long enough to cover the OS key-repeat initial delay.
+const TAB_HELD_KEY = 'claudetype.tabHeld';
+const DEFAULT_TAB_HOLD_MS = 1000;
+let tabHoldMs = DEFAULT_TAB_HOLD_MS;
+let tabHeldTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** True while a Tab press happened within the last `tabHoldMs`. */
+export function isTabHeld(): boolean { return tabHeldTimer !== undefined; }
+
+/** Records a Tab press: (re)starts the window during which Tab counts as still held. */
+function noteTabPress(): void {
+  if (tabHeldTimer === undefined) { void vscode.commands.executeCommand('setContext', TAB_HELD_KEY, true); }
+  else { clearTimeout(tabHeldTimer); }
+  tabHeldTimer = setTimeout(resetTabHold, tabHoldMs);
+}
+
+/** Ends the Tab-held window now (also used on deactivate and between tests). */
+export function resetTabHold(): void {
+  if (tabHeldTimer === undefined) { return; }
+  clearTimeout(tabHeldTimer);
+  tabHeldTimer = undefined;
+  void vscode.commands.executeCommand('setContext', TAB_HELD_KEY, false);
+}
+
+/** For tests: sets the window length for later presses; returns the previous one. */
+export function setTabHoldMs(ms: number): number {
+  const previous = tabHoldMs;
+  tabHoldMs = ms;
+  return previous;
+}
+
 const TYPE_CONFLICT = 'another extension (such as Vim) is handling typing; disable it to use ClaudeType';
 
 function controllerFor(doc: vscode.TextDocument | undefined): TypingController | undefined {
@@ -78,6 +111,8 @@ export class TypingController implements vscode.Disposable {
   readonly done: Promise<ControllerOutcome>;
   private resolveDone!: (o: ControllerOutcome) => void;
   private finished = false;
+  // Opened while a Tab was still held from the previous session: ignore skips until it is released.
+  private skipBlocked = isTabHeld();
   private reverting = false;
   private revertAgain = false;
   private revertRounds = 0;
@@ -171,7 +206,12 @@ export class TypingController implements vscode.Disposable {
     if (this.model.isComplete && this.model.total > 0) { void this.finish('completed'); }
   }
 
-  handleSkipLine(): void {
+  /** `tabHeld`: whether the Tab-held window was open when this press arrived. */
+  handleSkipLine(tabHeld = false): void {
+    if (this.skipBlocked) {
+      if (tabHeld) { return; }
+      this.skipBlocked = false;
+    }
     if (this.finished || this.model.isComplete) { return; }
     this.model.skipLine();
     this.redraw(true);
@@ -302,9 +342,17 @@ export function registerSessionCommands(getActive: () => TypingController | unde
   return [
     vscode.commands.registerCommand('claudetype.typeNewline', () => getActive()?.handleType('\n')),
     vscode.commands.registerCommand('claudetype.backspace', () => getActive()?.handleBackspace()),
-    vscode.commands.registerCommand('claudetype.skipLine', () => getActive()?.handleSkipLine()),
+    vscode.commands.registerCommand('claudetype.skipLine', () => {
+      const held = isTabHeld();
+      noteTabPress();
+      getActive()?.handleSkipLine(held);
+    }),
+    // Tab outside a session while still held from a skip: swallow it, and keep swallowing until released.
+    vscode.commands.registerCommand('claudetype.swallowTab', () => noteTabPress()),
     vscode.commands.registerCommand('claudetype.blocked', () => undefined),
     vscode.commands.registerCommand('claudetype.cancelSession', () => getActive()?.cancel()),
     vscode.commands.registerCommand('claudetype.applyDeletion', () => getActive()?.applyDeletion()),
+    { dispose: resetTabHold },
   ];
 }
+

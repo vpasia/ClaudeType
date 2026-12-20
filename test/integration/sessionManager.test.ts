@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { SessionManager } from '../../src/session/sessionManager';
-import type { TypingController } from '../../src/session/typingController';
+import { isTabHeld, resetTabHold, TypingController } from '../../src/session/typingController';
 import { activateExtension, waitFor } from './helpers';
 
 const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
@@ -30,6 +30,7 @@ suite('SessionManager', () => {
   teardown(async () => {
     if (mgr.active) { mgr.active.cancel(); await mgr.active.done; }
     await waitFor(() => mgr.active === undefined && mgr.queueLength === 0);
+    resetTabHold();
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
     for (const name of fs.readdirSync(root)) {
       if (name !== '.gitkeep') { fs.rmSync(abs(name), { recursive: true, force: true }); }
@@ -141,6 +142,35 @@ suite('SessionManager', () => {
     assert.strictEqual(mgr.queueLength, 0);
     await typeAll('bb', c1);
     assert.strictEqual(await r2, 'applied: p2.ts');
+  });
+
+  test('a held Tab cannot skip through the next queued proposal', async () => {
+    const r1 = mgr.handle({ kind: 'create', path: 'p1.ts', content: 'aa\n' }, signal());
+    const r2 = mgr.handle({ kind: 'create', path: 'p2.ts', content: 'bb\n' }, signal());
+    const c1 = await session();
+    await vscode.commands.executeCommand('claudetype.skipLine');
+    assert.strictEqual(await r1, 'applied: p1.ts');
+    // Tab is still held: key repeat keeps arriving while the next session opens.
+    // With no session focused the swallow binding gets it; once one is, skipLine does.
+    while (!(mgr.active && mgr.active !== c1 && vscode.window.activeTextEditor?.document === mgr.active.document)) {
+      await vscode.commands.executeCommand('claudetype.swallowTab');
+      await new Promise(r => setTimeout(r, 30));
+    }
+    const c2 = mgr.active!;
+    const model = (c2 as unknown as { model: { typed: number } }).model;
+    for (let i = 0; i < 5; i++) {
+      await vscode.commands.executeCommand('claudetype.skipLine');
+      await new Promise(r => setTimeout(r, 30));
+    }
+    assert.strictEqual(model.typed, 0);
+    // Typing is unaffected.
+    await vscode.commands.executeCommand('type', { text: 'b' });
+    assert.strictEqual(model.typed, 1);
+    // Once Tab is released and the window lapses, Tab skips again.
+    await waitFor(() => !isTabHeld(), 3000);
+    await vscode.commands.executeCommand('claudetype.skipLine');
+    assert.strictEqual(await r2, 'applied: p2.ts');
+    assert.strictEqual(read('p2.ts'), 'bb\n');
   });
 
   test('abort while queued resolves without opening a session', async () => {

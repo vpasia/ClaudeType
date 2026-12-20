@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { TypingModel } from '../../src/core/typingModel';
-import { TypingController } from '../../src/session/typingController';
+import { isTabHeld, resetTabHold, setTabHoldMs, TypingController } from '../../src/session/typingController';
 import { activateExtension, waitFor } from './helpers';
 
 function fixturePath(name: string): string {
@@ -35,6 +35,7 @@ suite('TypingController', () => {
 
   teardown(async () => {
     if (current) { current.cancel(); await current.done; current = undefined; }
+    resetTabHold();
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   });
 
@@ -75,7 +76,43 @@ suite('TypingController', () => {
     await vscode.commands.executeCommand('claudetype.skipLine');
     assert.strictEqual(await c.done, 'completed');
     await vscode.commands.executeCommand('claudetype.skipLine');
-    assert.strictEqual(model.errors, '');
+    assert.strictEqual(model.typed, model.total);
+    assert.strictEqual(sessionTabs(c.document.uri).length, 0);
+  });
+
+  test('a held Tab after finishing is swallowed instead of reaching the next editor', async () => {
+    // The swallow binding exists only for the "Tab still held, no session" state.
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'package.json'), 'utf8'));
+    const bindings = pkg.contributes.keybindings as { key: string; command: string; when: string }[];
+    assert.ok(bindings.some(b => b.key === 'tab' && b.command === 'claudetype.swallowTab'
+      && b.when === 'claudetype.tabHeld && !claudetype.typing'));
+
+    const normal = await vscode.workspace.openTextDocument({ content: 'keep' });
+    await vscode.window.showTextDocument(normal);
+    const previous = setTabHoldMs(600);
+    try {
+      assert.strictEqual(isTabHeld(), false);
+      const model = new TypingModel([{ kind: 'added', text: 'ab' }]);
+      const c = await open(model);
+      await vscode.commands.executeCommand('claudetype.skipLine');
+      assert.strictEqual(await c.done, 'completed');
+      current = undefined;
+      await waitFor(() => vscode.window.activeTextEditor?.document === normal, 1000);
+      assert.strictEqual(isTabHeld(), true);
+      // Key repeat keeps sending Tab; each swallowed press extends the window.
+      for (let i = 0; i < 3; i++) {
+        await new Promise(r => setTimeout(r, 400));
+        await vscode.commands.executeCommand('claudetype.swallowTab');
+        assert.strictEqual(isTabHeld(), true);
+      }
+      assert.strictEqual(normal.getText(), 'keep');
+      // Released: the window lapses.
+      await waitFor(() => !isTabHeld(), 2000);
+    } finally {
+      setTabHoldMs(previous);
+      await vscode.window.showTextDocument(normal);
+      await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+    }
   });
 
   test('a multi-character type that completes mid-string still completes', async () => {

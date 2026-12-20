@@ -28,6 +28,7 @@ Add the server URL manually as a Streamable HTTP MCP server, and disable Cline's
 - Enter types a newline. Backspace is available only to fix mistakes.
 - Indentation, tabs, trailing spaces and non-ASCII characters (emoji, accents, em dashes) are filled in for you; you type only the printable ASCII.
 - Tab skips the rest of the current line: it is filled in and you move on to the next line. Skipped lines are applied like typed ones.
+- After finishing with Tab, a held Tab is ignored for about a second so it can't leak into your files or the next proposal.
 - Paste, cut and Delete are blocked.
 - If nothing needs typing (for example a change that only adds a trailing newline), you are asked to apply or reject it. An edit that changes nothing returns `applied` without opening a session.
 - A wrong character appears in red; you must backspace it before continuing.

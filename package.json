@@ -45,6 +45,10 @@
         "title": "ClaudeType: Skip Line"
       },
       {
+        "command": "claudetype.swallowTab",
+        "title": "ClaudeType: Swallow Held Tab"
+      },
+      {
         "command": "claudetype.blocked",
         "title": "ClaudeType: Blocked Key"
       },
@@ -72,6 +76,11 @@
         "key": "tab",
         "command": "claudetype.skipLine",
         "when": "editorTextFocus && claudetype.typing"
+      },
+      {
+        "key": "tab",
+        "command": "claudetype.swallowTab",
+        "when": "claudetype.tabHeld && !claudetype.typing"
       },
       {
         "key": "delete",

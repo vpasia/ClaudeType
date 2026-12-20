@@ -14,6 +14,9 @@ const write = (rel: string, text: string) => {
 };
 const read = (rel: string) => fs.readFileSync(abs(rel), 'utf8');
 const signal = () => new AbortController().signal;
+/** Resolves to 'timeout' if `p` has not settled within `ms` (a session opened instead of returning). */
+const within = <T>(p: Promise<T>, ms = 2000) =>
+  Promise.race([p, new Promise<'timeout'>(r => setTimeout(() => r('timeout'), ms))]);
 
 suite('SessionManager', () => {
   let mgr: SessionManager;
@@ -201,6 +204,75 @@ suite('SessionManager', () => {
     } finally {
       await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
     }
+  });
+
+  test('non-UTF-8 file → error, no session, bytes untouched', async () => {
+    const bytes = Buffer.from([0x63, 0xe9, 0x0a]); // "cé\n" in Latin-1
+    fs.writeFileSync(abs('l.ts'), bytes);
+    const r = mgr.handle({ kind: 'edit', path: 'l.ts', edits: [{ oldText: 'c', newText: 'd' }] }, signal());
+    assert.strictEqual(await within(r), 'error: l.ts is not UTF-8; ClaudeType only edits UTF-8 files');
+    assert.strictEqual(mgr.active, undefined);
+    assert.ok(fs.readFileSync(abs('l.ts')).equals(bytes));
+  });
+
+  test('UTF-8 BOM is preserved', async () => {
+    write('b.ts', '\ufeffone\nthree\n');
+    const r = mgr.handle({ kind: 'edit', path: 'b.ts', edits: [{ oldText: 'one\n', newText: 'one\ntwo\n' }] }, signal());
+    await typeAll('two\n');
+    assert.strictEqual(await r, 'applied: b.ts');
+    assert.ok(fs.readFileSync(abs('b.ts')).equals(Buffer.from('\ufeffone\ntwo\nthree\n', 'utf8')));
+  });
+
+  test('unsaved edit to the real file during session → rejected changed, disk untouched', async () => {
+    write('a.ts', 'one\nthree\n');
+    const r = mgr.handle({ kind: 'edit', path: 'a.ts', edits: [{ oldText: 'one\n', newText: 'one\ntwo\n' }] }, signal());
+    await session();
+    const doc = await vscode.workspace.openTextDocument(abs('a.ts'));
+    const edit = new vscode.WorkspaceEdit();
+    edit.insert(doc.uri, new vscode.Position(0, 0), 'dirty ');
+    await vscode.workspace.applyEdit(edit);
+    assert.ok(doc.isDirty);
+    try {
+      await typeAll('two\n');
+      assert.strictEqual(await r, 'rejected: a.ts changed while you were waiting; read it again and propose a new edit');
+      assert.strictEqual(read('a.ts'), 'one\nthree\n');
+    } finally {
+      await vscode.window.showTextDocument(doc);
+      await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+    }
+  });
+
+  test('no-op edit → applied immediately without a session', async () => {
+    write('a.ts', 'one\n');
+    const r = mgr.handle({ kind: 'edit', path: 'a.ts', edits: [{ oldText: 'one', newText: 'one' }] }, signal());
+    assert.strictEqual(await within(r), 'applied: a.ts');
+    assert.strictEqual(mgr.active, undefined);
+    assert.strictEqual(read('a.ts'), 'one\n');
+  });
+
+  test('another extension owning `type` → error, no tab left behind', async () => {
+    const originalError = vscode.window.showErrorMessage;
+    let shown = '';
+    (vscode.window as { showErrorMessage: unknown }).showErrorMessage =
+      async (msg: string) => { shown = msg; return undefined; };
+    const vim = vscode.commands.registerCommand('type', () => undefined);
+    try {
+      const r = mgr.handle({ kind: 'create', path: 'v.ts', content: 'hi\n' }, signal());
+      const msg = 'another extension (such as Vim) is handling typing; disable it to use ClaudeType';
+      assert.strictEqual(await within(r), `error: ${msg}`);
+      assert.strictEqual(shown, `ClaudeType: ${msg}.`);
+      assert.strictEqual(mgr.active, undefined);
+      const left = vscode.window.tabGroups.all.flatMap(g => g.tabs).filter(
+        t => t.input instanceof vscode.TabInputText && t.input.uri.fsPath.includes('.claudetype'));
+      assert.strictEqual(left.length, 0);
+    } finally {
+      vim.dispose();
+      (vscode.window as { showErrorMessage: unknown }).showErrorMessage = originalError;
+    }
+    // with the conflict gone, sessions work again
+    const r2 = mgr.handle({ kind: 'create', path: 'v.ts', content: 'hi\n' }, signal());
+    await typeAll('hi');
+    assert.strictEqual(await r2, 'applied: v.ts');
   });
 
   test('deletion-only edit applies after confirming', async () => {

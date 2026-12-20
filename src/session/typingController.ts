@@ -18,6 +18,8 @@ const MAX_REVERT_ROUNDS = 3;
 const live = new Set<TypingController>();
 let typeOverride: vscode.Disposable | undefined;
 
+const TYPE_CONFLICT = 'another extension (such as Vim) is handling typing; disable it to use ClaudeType';
+
 function controllerFor(doc: vscode.TextDocument | undefined): TypingController | undefined {
   if (!doc) { return undefined; }
   for (const c of live) { if (c.document === doc) { return c; } }
@@ -29,21 +31,36 @@ function updateContext(): void {
   void vscode.commands.executeCommand('setContext', CONTEXT_KEY, active);
 }
 
-function addLive(c: TypingController): void {
-  live.add(c);
-  if (!typeOverride) {
+/**
+ * Registers the `type` override if it is not already. Throws a readable error (and tells the developer)
+ * when another extension, such as VSCodeVim, already owns `type`.
+ */
+function ensureTypeOverride(): void {
+  if (typeOverride) { return; }
+  try {
     typeOverride = vscode.commands.registerCommand('type', (args: { text: string }) => {
       const target = controllerFor(vscode.window.activeTextEditor?.document);
       if (target) { target.handleType(args.text); return; }
       return vscode.commands.executeCommand('default:type', args);
     });
+  } catch {
+    void vscode.window.showErrorMessage(`ClaudeType: ${TYPE_CONFLICT}.`);
+    throw new Error(TYPE_CONFLICT);
   }
+}
+
+function releaseTypeOverride(): void {
+  if (live.size === 0 && typeOverride) { typeOverride.dispose(); typeOverride = undefined; }
+}
+
+function addLive(c: TypingController): void {
+  live.add(c);
   updateContext();
 }
 
 function removeLive(c: TypingController): void {
   live.delete(c);
-  if (live.size === 0 && typeOverride) { typeOverride.dispose(); typeOverride = undefined; }
+  releaseTypeOverride();
   updateContext();
 }
 
@@ -93,7 +110,9 @@ export class TypingController implements vscode.Disposable {
     this.rejectItem.tooltip = 'Reject this ClaudeType proposal';
     this.rejectItem.command = 'claudetype.cancelSession';
     this.applyItem.text = '$(check) Apply';
-    this.applyItem.tooltip = 'Apply this ClaudeType deletion';
+    this.applyItem.tooltip = model.deletedRanges().length > 0
+      ? 'Apply this ClaudeType deletion'
+      : 'Apply this ClaudeType change (nothing to type)';
     this.applyItem.command = 'claudetype.applyDeletion';
     this.disposables.push(
       this.ghostType, this.deletedType, this.errorType, this.progressItem, this.rejectItem, this.applyItem,
@@ -109,18 +128,27 @@ export class TypingController implements vscode.Disposable {
   }
 
   static async open(model: TypingModel, realPath: string): Promise<TypingController> {
+    // Claim `type` before anything is shown, so a conflict leaves no tab, listener or temp folder behind.
+    ensureTypeOverride();
     const parsed = path.parse(realPath);
     const name = parsed.base;
     const tempDir = path.join(os.tmpdir(), 'claudetype', randomUUID());
     const file = path.join(tempDir, `${parsed.name}.claudetype${parsed.ext}`);
-    await fs.mkdir(tempDir, { recursive: true });
-    await fs.writeFile(file, model.displayText, 'utf8');
-    const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
-    const editor = await vscode.window.showTextDocument(document, { preview: false });
-    // Offsets in the model assume '\n'; a newline-free file may open as CRLF on Windows.
-    if (document.eol !== vscode.EndOfLine.LF) {
-      await editor.edit(b => b.setEndOfLine(vscode.EndOfLine.LF));
-      await saveWithoutParticipants(document);
+    let document: vscode.TextDocument;
+    try {
+      await fs.mkdir(tempDir, { recursive: true });
+      await fs.writeFile(file, model.displayText, 'utf8');
+      document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+      const editor = await vscode.window.showTextDocument(document, { preview: false });
+      // Offsets in the model assume '\n'; a newline-free file may open as CRLF on Windows.
+      if (document.eol !== vscode.EndOfLine.LF) {
+        await editor.edit(b => b.setEndOfLine(vscode.EndOfLine.LF));
+        await saveWithoutParticipants(document);
+      }
+    } catch (e) {
+      releaseTypeOverride();
+      await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+      throw e;
     }
     const c = new TypingController(model, document, name, tempDir);
     addLive(c);
@@ -134,9 +162,10 @@ export class TypingController implements vscode.Disposable {
 
   handleType(text: string): void {
     if (this.finished || this.model.isComplete) { return; }
-    for (const ch of text) {
+    // UTF-16 code units, matching the model's offsets (non-ASCII is never typable anyway).
+    for (let i = 0; i < text.length; i++) {
       if (this.model.isComplete) { break; }
-      this.model.type(ch);
+      this.model.type(text[i]);
     }
     this.redraw(true);
     if (this.model.isComplete && this.model.total > 0) { void this.finish('completed'); }
@@ -158,8 +187,10 @@ export class TypingController implements vscode.Disposable {
   dispose(): void { this.cancel(); }
 
   private async askDeletion(): Promise<void> {
-    const choice = await vscode.window.showInformationMessage(
-      `ClaudeType: apply the deletion in ${this.name}?`, 'Apply', 'Reject');
+    const prompt = this.model.deletedRanges().length > 0
+      ? `ClaudeType: apply the deletion in ${this.name}?`
+      : `ClaudeType: apply the change to ${this.name}? (nothing to type)`;
+    const choice = await vscode.window.showInformationMessage(prompt, 'Apply', 'Reject');
     if (choice === 'Apply') { this.applyDeletion(); }
     else if (choice === 'Reject') { void this.finish('cancelled'); }
   }

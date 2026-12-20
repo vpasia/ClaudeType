@@ -63,6 +63,25 @@ describe('typingModel', () => {
     expect(m.type('\n')).toBe('wrong');
     expect(m.errors).toBe('\n');
   });
+  test('emoji (astral) chars are auto-filled; the ASCII around them completes the line', () => {
+    const m = new TypingModel([{ kind: 'added', text: 'x = "\u{1F680}"' }, { kind: 'context', text: 'y' }]);
+    expect(m.total).toBe(7);
+    for (const ch of 'x = ""\n') { expect(m.type(ch)).toBe('ok'); }
+    expect(m.isComplete).toBe(true);
+    expect(m.errors).toBe('');
+  });
+  test('non-ASCII BMP chars (em dash) are auto-filled', () => {
+    const m = new TypingModel([{ kind: 'added', text: 'a \u2014 b' }]);
+    expect(m.total).toBe(4);
+    for (const ch of 'a  b') { expect(m.type(ch)).toBe('ok'); }
+    expect(m.isComplete).toBe(true);
+  });
+  test('trailing whitespace on an added line is auto-filled', () => {
+    const m = new TypingModel([{ kind: 'added', text: 'ab \t ' }, { kind: 'context', text: 'z' }]);
+    expect(m.total).toBe(3);
+    for (const ch of 'ab\n') { expect(m.type(ch)).toBe('ok'); }
+    expect(m.isComplete).toBe(true);
+  });
   test('ghost ranges shrink as you type', () => {
     const m = new TypingModel([{ kind: 'added', text: 'ab' }]);
     expect(m.ghostRanges()).toEqual([{ start: 0, end: 2 }]);

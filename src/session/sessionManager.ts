@@ -26,6 +26,11 @@ function samePath(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+/** UTF-8 decode that keeps a BOM as U+FEFF, so it round-trips on write. */
+function decode(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString('utf8');
+}
+
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -104,7 +109,8 @@ export class SessionManager implements ProposalHandler, vscode.Disposable {
     if (this.isDirtyInEditor(uri)) {
       return `error: ${rel} has unsaved changes in the editor; ask the developer to save it`;
     }
-    const existing = await this.readRaw(uri);
+    const bytes = await this.readBytes(uri);
+    const existing = bytes === undefined ? undefined : decode(bytes);
     let snapshot: string;
     let proposedLF: string;
     if (proposal.kind === 'create') {
@@ -113,10 +119,16 @@ export class SessionManager implements ProposalHandler, vscode.Disposable {
       proposedLF = normalizeEol(proposal.content);
     } else {
       if (existing === undefined) { return `error: ${rel} does not exist; use propose_new_file`; }
+      // Decoding replaced invalid bytes (e.g. Latin-1); writing back would silently re-encode the file.
+      if (!Buffer.from(existing, 'utf8').equals(Buffer.from(bytes!))) {
+        return `error: ${rel} is not UTF-8; ClaudeType only edits UTF-8 files`;
+      }
       const applied = applyEdits(existing, proposal.edits);
       if (!applied.ok) { return `error: ${rel}: ${applied.error}`; }
       snapshot = existing;
       proposedLF = applied.text;
+      // Nothing would change: no session needed.
+      if (proposedLF === normalizeEol(snapshot)) { return `applied: ${rel}`; }
     }
     if (signal.aborted) { return REJECTED; }
 
@@ -138,7 +150,9 @@ export class SessionManager implements ProposalHandler, vscode.Disposable {
     if (outcome !== 'completed') { return REJECTED; }
 
     const now = await this.readRaw(uri);
-    const changed = proposal.kind === 'create' ? now !== undefined : now !== snapshot;
+    // Unsaved edits in an editor count as a change too: writing to disk would clobber them.
+    const changed = this.isDirtyInEditor(uri)
+      || (proposal.kind === 'create' ? now !== undefined : now !== snapshot);
     if (changed) {
       return `rejected: ${rel} changed while you were waiting; read it again and propose a new edit`;
     }
@@ -171,8 +185,14 @@ export class SessionManager implements ProposalHandler, vscode.Disposable {
 
   /** The file's raw text (EOLs and BOM preserved), or undefined if it does not exist. */
   private async readRaw(uri: vscode.Uri): Promise<string | undefined> {
+    const bytes = await this.readBytes(uri);
+    return bytes === undefined ? undefined : decode(bytes);
+  }
+
+  /** The file's bytes, or undefined if it does not exist. */
+  private async readBytes(uri: vscode.Uri): Promise<Uint8Array | undefined> {
     try {
-      return Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8');
+      return await vscode.workspace.fs.readFile(uri);
     } catch (e) {
       if (e instanceof vscode.FileSystemError && e.code === 'FileNotFound') { return undefined; }
       throw e;

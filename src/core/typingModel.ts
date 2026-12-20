@@ -30,6 +30,11 @@ function mergeOffsets(offsets: number[]): OffsetRange[] {
   return ranges;
 }
 
+/** Printable ASCII (U+0020..U+007E), excluding tab; works on UTF-16 code units. */
+function isTypable(code: number): boolean {
+  return code >= 0x20 && code <= 0x7e;
+}
+
 export class TypingModel {
   readonly displayText: string;
   readonly total: number;
@@ -48,9 +53,12 @@ export class TypingModel {
       if (line.kind === 'deleted') {
         this.deleted.push({ start: offset, end: offset + line.text.length });
       } else if (line.kind === 'added') {
+        // Filled in for the developer: indentation, trailing spaces/tabs (invisible when faded), tabs,
+        // and anything outside printable ASCII (emoji, em dashes, accents: often not on the keyboard).
         const lead = line.text.length - line.text.trimStart().length;
+        const end = line.text.replace(/[ \t]+$/, '').length;
         for (let c = 0; c < line.text.length; c++) {
-          if (c < lead || line.text[c] === '\t') { this.autoFilled.push(offset + c); }
+          if (c < lead || c >= end || !isTypable(line.text.charCodeAt(c))) { this.autoFilled.push(offset + c); }
           else { this.typable.push(offset + c); }
         }
         if (!isLast) { this.typable.push(offset + line.text.length); }

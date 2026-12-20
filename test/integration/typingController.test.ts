@@ -67,6 +67,14 @@ suite('TypingController', () => {
     assert.strictEqual(model.errors, '');
   });
 
+  test('an emoji in the proposal is filled in; typing the ASCII completes', async () => {
+    const model = new TypingModel([{ kind: 'added', text: 'x = "\u{1F680}"' }]);
+    const c = await open(model);
+    await vscode.commands.executeCommand('type', { text: 'x = ""' });
+    assert.strictEqual(await c.done, 'completed');
+    assert.strictEqual(model.errors, '');
+  });
+
   test('external edits are reverted without running save participants', async () => {
     const files = vscode.workspace.getConfiguration('files');
     await files.update('insertFinalNewline', true, vscode.ConfigurationTarget.Global);
@@ -155,6 +163,24 @@ suite('TypingController', () => {
       const model = new TypingModel([{ kind: 'context', text: 'keep' }, { kind: 'deleted', text: 'gone' }]);
       const c = await open(model);
       assert.strictEqual(asked, 'ClaudeType: apply the deletion in x.ts?');
+      await vscode.commands.executeCommand('claudetype.applyDeletion');
+      assert.strictEqual(await c.done, 'completed');
+      current = undefined;
+    } finally {
+      (vscode.window as { showInformationMessage: unknown }).showInformationMessage = original;
+    }
+  });
+
+  test('a session with nothing to type and no deletions asks to apply the change', async () => {
+    const original = vscode.window.showInformationMessage;
+    let asked = '';
+    (vscode.window as { showInformationMessage: unknown }).showInformationMessage =
+      async (msg: string) => { asked = msg; return undefined; };
+    try {
+      const model = new TypingModel([{ kind: 'context', text: 'keep' }, { kind: 'added', text: '' }]);
+      assert.strictEqual(model.total, 0);
+      const c = await open(model);
+      assert.strictEqual(asked, 'ClaudeType: apply the change to x.ts? (nothing to type)');
       await vscode.commands.executeCommand('claudetype.applyDeletion');
       assert.strictEqual(await c.done, 'completed');
       current = undefined;

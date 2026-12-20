@@ -58,6 +58,26 @@ suite('TypingController', () => {
     assert.strictEqual(model.errors, '');
   });
 
+  test('Tab skips the current line; typing the rest completes', async () => {
+    const model = new TypingModel([{ kind: 'added', text: 'abc' }, { kind: 'added', text: 'd' }]);
+    const c = await open(model);
+    await vscode.commands.executeCommand('type', { text: 'a' });
+    await vscode.commands.executeCommand('claudetype.skipLine');
+    assert.strictEqual(model.typed, 4);
+    await vscode.commands.executeCommand('type', { text: 'd' });
+    assert.strictEqual(await c.done, 'completed');
+  });
+
+  test('Tab on every line completes the session; extra Tabs are ignored', async () => {
+    const model = new TypingModel([{ kind: 'added', text: 'ab' }, { kind: 'added', text: 'cd' }]);
+    const c = await open(model);
+    await vscode.commands.executeCommand('claudetype.skipLine');
+    await vscode.commands.executeCommand('claudetype.skipLine');
+    assert.strictEqual(await c.done, 'completed');
+    await vscode.commands.executeCommand('claudetype.skipLine');
+    assert.strictEqual(model.errors, '');
+  });
+
   test('a multi-character type that completes mid-string still completes', async () => {
     const model = new TypingModel([{ kind: 'added', text: 'abc' }]);
     const c = await open(model);

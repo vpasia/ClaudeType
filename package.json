@@ -41,6 +41,10 @@
         "title": "ClaudeType: Backspace"
       },
       {
+        "command": "claudetype.skipLine",
+        "title": "ClaudeType: Skip Line"
+      },
+      {
         "command": "claudetype.blocked",
         "title": "ClaudeType: Blocked Key"
       },
@@ -66,7 +70,7 @@
       },
       {
         "key": "tab",
-        "command": "claudetype.blocked",
+        "command": "claudetype.skipLine",
         "when": "editorTextFocus && claudetype.typing"
       },
       {

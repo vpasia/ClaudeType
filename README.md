@@ -27,7 +27,8 @@ Add the server URL manually as a Streamable HTTP MCP server, and disable Cline's
 - The proposed code is shown as faded text. Type it character by character.
 - Enter types a newline. Backspace is available only to fix mistakes.
 - Indentation, tabs, trailing spaces and non-ASCII characters (emoji, accents, em dashes) are filled in for you; you type only the printable ASCII.
-- Paste, cut, Delete and Tab are blocked.
+- Tab skips the rest of the current line: it is filled in and you move on to the next line. Skipped lines are applied like typed ones.
+- Paste, cut and Delete are blocked.
 - If nothing needs typing (for example a change that only adds a trailing newline), you are asked to apply or reject it. An edit that changes nothing returns `applied` without opening a session.
 - A wrong character appears in red; you must backspace it before continuing.
 - Use the Reject button (or **ClaudeType: Reject Proposal**) to reject. Closing the editor tab also rejects.

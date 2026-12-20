@@ -171,6 +171,13 @@ export class TypingController implements vscode.Disposable {
     if (this.model.isComplete && this.model.total > 0) { void this.finish('completed'); }
   }
 
+  handleSkipLine(): void {
+    if (this.finished || this.model.isComplete) { return; }
+    this.model.skipLine();
+    this.redraw(true);
+    if (this.model.isComplete && this.model.total > 0) { void this.finish('completed'); }
+  }
+
   handleBackspace(): void {
     if (this.finished || this.model.isComplete) { return; }
     this.model.backspace();
@@ -295,6 +302,7 @@ export function registerSessionCommands(getActive: () => TypingController | unde
   return [
     vscode.commands.registerCommand('claudetype.typeNewline', () => getActive()?.handleType('\n')),
     vscode.commands.registerCommand('claudetype.backspace', () => getActive()?.handleBackspace()),
+    vscode.commands.registerCommand('claudetype.skipLine', () => getActive()?.handleSkipLine()),
     vscode.commands.registerCommand('claudetype.blocked', () => undefined),
     vscode.commands.registerCommand('claudetype.cancelSession', () => getActive()?.cancel()),
     vscode.commands.registerCommand('claudetype.applyDeletion', () => getActive()?.applyDeletion()),

@@ -86,6 +86,33 @@ suite('TypingController', () => {
     assert.strictEqual(await c.done, 'closed');
   });
 
+  test('deletion-only session applies via the Apply status command', async () => {
+    const original = vscode.window.showInformationMessage;
+    let asked = '';
+    (vscode.window as { showInformationMessage: unknown }).showInformationMessage =
+      async (msg: string) => { asked = msg; return undefined; };
+    try {
+      const model = new TypingModel([{ kind: 'context', text: 'keep' }, { kind: 'deleted', text: 'gone' }]);
+      const c = await open(model);
+      assert.strictEqual(asked, 'ClaudeType: apply the deletion in x.ts?');
+      await vscode.commands.executeCommand('claudetype.applyDeletion');
+      assert.strictEqual(await c.done, 'completed');
+      current = undefined;
+    } finally {
+      (vscode.window as { showInformationMessage: unknown }).showInformationMessage = original;
+    }
+  });
+
+  test('applyDeletion is ignored for sessions with typing', async () => {
+    const model = new TypingModel([{ kind: 'added', text: 'abc' }]);
+    const c = await open(model);
+    let settled = false;
+    void c.done.then(() => { settled = true; });
+    await vscode.commands.executeCommand('claudetype.applyDeletion');
+    await new Promise(r => setTimeout(r, 100));
+    assert.strictEqual(settled, false);
+  });
+
   test('type outside a session reaches the normal editor', async () => {
     const c = await open(new TypingModel([{ kind: 'added', text: 'abc' }]));
     c.cancel();

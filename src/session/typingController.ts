@@ -67,6 +67,7 @@ export class TypingController implements vscode.Disposable {
   });
   private readonly progressItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   private readonly rejectItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
+  private readonly applyItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99.5);
 
   private constructor(
     private readonly model: TypingModel,
@@ -78,8 +79,11 @@ export class TypingController implements vscode.Disposable {
     this.rejectItem.text = '$(close) Reject';
     this.rejectItem.tooltip = 'Reject this ClaudeType proposal';
     this.rejectItem.command = 'claudetype.cancelSession';
+    this.applyItem.text = '$(check) Apply';
+    this.applyItem.tooltip = 'Apply this ClaudeType deletion';
+    this.applyItem.command = 'claudetype.applyDeletion';
     this.disposables.push(
-      this.ghostType, this.deletedType, this.errorType, this.progressItem, this.rejectItem,
+      this.ghostType, this.deletedType, this.errorType, this.progressItem, this.rejectItem, this.applyItem,
       vscode.workspace.onDidChangeTextDocument(e => {
         if (e.document === this.document && e.contentChanges.length > 0) { void this.revert(); }
       }),
@@ -110,7 +114,7 @@ export class TypingController implements vscode.Disposable {
     c.redraw(true);
     c.progressItem.show();
     c.rejectItem.show();
-    if (model.total === 0) { void c.askDeletion(); }
+    if (model.total === 0) { c.applyItem.show(); void c.askDeletion(); }
     return c;
   }
 
@@ -131,12 +135,17 @@ export class TypingController implements vscode.Disposable {
 
   cancel(): void { void this.finish('cancelled'); }
 
+  /** Accepts a deletion-only session (nothing to type); ignored for sessions with typing. */
+  applyDeletion(): void {
+    if (this.model.total === 0) { void this.finish('completed'); }
+  }
+
   dispose(): void { this.cancel(); }
 
   private async askDeletion(): Promise<void> {
     const choice = await vscode.window.showInformationMessage(
       `ClaudeType: apply the deletion in ${this.name}?`, 'Apply', 'Reject');
-    if (choice === 'Apply') { void this.finish('completed'); }
+    if (choice === 'Apply') { this.applyDeletion(); }
     else if (choice === 'Reject') { void this.finish('cancelled'); }
   }
 
@@ -218,5 +227,6 @@ export function registerSessionCommands(getActive: () => TypingController | unde
     vscode.commands.registerCommand('claudetype.backspace', () => getActive()?.handleBackspace()),
     vscode.commands.registerCommand('claudetype.blocked', () => undefined),
     vscode.commands.registerCommand('claudetype.cancelSession', () => getActive()?.cancel()),
+    vscode.commands.registerCommand('claudetype.applyDeletion', () => getActive()?.applyDeletion()),
   ];
 }

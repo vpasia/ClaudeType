@@ -26,6 +26,10 @@
       {
         "command": "claudetype.cancelSession",
         "title": "ClaudeType: Reject Proposal"
+      },
+      {
+        "command": "claudetype.applyDeletion",
+        "title": "ClaudeType: Apply Deletion"
       }
     ],
     "keybindings": [

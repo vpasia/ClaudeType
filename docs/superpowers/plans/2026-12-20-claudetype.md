@@ -6,7 +6,7 @@
 
 **Architecture:** Pure logic (applying edits, building the typing model, port derivation, writing agent config) lives in `src/core` and `src/setup` with no `vscode` import, unit-tested with vitest. `src/mcp/server.ts` is a stateless Streamable-HTTP MCP server (no `vscode` import) that hands each proposal to a `ProposalHandler` and blocks until it resolves. `src/session` holds the VS Code side: a `SessionManager` (queue, validation, apply to disk) and a `TypingController` (temp file, decorations, intercepted keystrokes), tested in a real VS Code instance with `@vscode/test-cli`.
 
-**Typing-session mechanism (decided):** the session tab is a temp file whose content is the *full* display text from the start (context lines, deleted lines, and new lines). Nothing is ever inserted by typing: the extension overrides VS Code's `type` command while a session is open, compares each keystroke to the next expected character, and only advances a typed-offset in the model. Untyped characters are drawn faded via decorations; typed ones render normally. Any change to the session document from any source (paste, autocomplete, snippets, drag-drop) is immediately reverted to the model's display text. This gives paste-blocking and autocomplete-blocking for free and keeps syntax highlighting.
+**Typing-session mechanism (decided):** the session tab is a temp file whose content is the *full* display text from the start (context lines, deleted lines, and new lines). Nothing is ever inserted by typing: the extension overrides VS Code's `type` command while a session is open, compares each keystroke to the next expected character, and only advances a typed-offset in the model. Untyped characters are drawn faded via decorations; typed ones render normally. Any change to the session document from any source (paste, autocomplete, snippets, drag-drop) is immediately reverted to the model's display text. This gives paste-blocking and autocomplete-blocking for free and keeps syntax highlighting. Mistyped characters are not inserted into the document either: the model keeps them in an `errors` buffer, and they are drawn in red as decoration-injected text (`before` decoration at the cursor), so the document never changes and the "revert any change" guard stays simple.
 
 **Tech Stack:** TypeScript, VS Code extension API (engine `^1.101.0`), `@modelcontextprotocol/sdk` + `zod`, `diff`, vitest (unit), `@vscode/test-cli` + `@vscode/test-electron` + mocha (integration).
 
@@ -18,6 +18,7 @@
 - One typing session at a time; further proposals queue.
 - Paste and any multi-character insertion are blocked in a session.
 - Leading whitespace is auto-filled; the developer types everything else. (Decided here: every `\t` anywhere is auto-filled too, since the Tab key isn't routed through `type`.)
+- Mistakes appear in red at the cursor; once there is a mistake, every further key is also a red mistake; all red characters must be removed with Backspace before typing continues; Backspace never un-types correct characters.
 - Existing unchanged lines are shown as solid context; only new/changed lines are typed; deleted lines need no typing.
 - Progress visible as `ClaudeType <typed>/<total>` in the status bar.
 - No logs, no tamper resistance, no gamification, no file delete/rename tools.
@@ -144,7 +145,9 @@ test('CRLF in oldText/newText is normalized', () =>
     - `get typed(): number`
     - `get isComplete(): boolean` — `typed === total`
     - `get cursor(): number` — display offset of next typable char; `displayText.length` when complete
-    - `type(ch: string): 'ok' | 'wrong'` — `'ok'` advances by one; `'\n'` is how Enter is sent
+    - `type(ch: string): 'ok' | 'wrong'` — `'\n'` is how Enter is sent. If `errors` is non-empty, `ch` is appended to `errors` and the result is `'wrong'`, even if it matches. Otherwise a match advances by one (`'ok'`) and a mismatch starts `errors` (`'wrong'`).
+    - `backspace(): boolean` — removes the last character of `errors`; returns `false` (and does nothing) when `errors` is empty
+    - `get errors(): string` — mistyped characters pending deletion, in typed order
     - `ghostRanges(): OffsetRange[]`, `deletedRanges(): OffsetRange[]` — for decorations; ghost = untyped typable chars plus auto-filled chars not yet passed
 
 **Typable characters (decided):** for each `added` line, every character after its leading whitespace except `\t`, plus the line's `\n` separator if it is not the last line of `displayText`. Characters of `context` and `deleted` lines and their separators are never typable. After any `'ok'`, the cursor skips forward past non-typable characters.
@@ -165,6 +168,13 @@ test('leading whitespace auto-filled, newline typed', () => {
   expect(m.cursor).toBe(2);                // skipped two spaces
   expect(m.type('b')).toBe('wrong');
   expect(m.typed).toBe(0);
+  expect(m.errors).toBe('b');
+  expect(m.type('a')).toBe('wrong');       // correct key still wrong while errors pending
+  expect(m.errors).toBe('ba');
+  expect(m.backspace()).toBe(true);
+  expect(m.backspace()).toBe(true);
+  expect(m.backspace()).toBe(false);       // nothing left; cannot un-type
+  expect(m.errors).toBe('');
   expect(m.type('a')).toBe('ok');
   expect(m.type('b')).toBe('ok');
   expect(m.type('\n')).toBe('ok');
@@ -186,6 +196,17 @@ test('deletion-only proposal has nothing to type', () => {
   expect(m.total).toBe(0);
   expect(m.isComplete).toBe(true);
   expect(m.deletedRanges()).toEqual([{ start: 2, end: 3 }]);
+});
+test('backspace never removes correctly typed chars', () => {
+  const m = new TypingModel([{ kind: 'added', text: 'ab' }]);
+  m.type('a');
+  expect(m.backspace()).toBe(false);
+  expect(m.typed).toBe(1);
+});
+test('wrong Enter is a red error too', () => {
+  const m = new TypingModel([{ kind: 'added', text: 'ab' }]);
+  expect(m.type('\n')).toBe('wrong');
+  expect(m.errors).toBe('\n');
 });
 test('ghost ranges shrink as you type', () => {
   const m = new TypingModel([{ kind: 'added', text: 'ab' }]);
@@ -273,14 +294,15 @@ test('binds loopback only', async () => {
     - `readonly document: vscode.TextDocument`
     - `handleType(text: string): void`
     - `cancel(): void` — resolves `done` with `'cancelled'`
-  - `registerSessionCommands(getActive: () => TypingController | undefined): vscode.Disposable[]` — registers `claudetype.typeNewline`, `claudetype.blocked`, `claudetype.cancelSession`.
+    - `handleBackspace(): void` — `model.backspace()` and redraw
+  - `registerSessionCommands(getActive: () => TypingController | undefined): vscode.Disposable[]` — registers `claudetype.typeNewline`, `claudetype.backspace`, `claudetype.blocked`, `claudetype.cancelSession`.
 
 **Decided behavior:**
 - Temp file: `path.join(os.tmpdir(), 'claudetype', randomUUID(), '<name>.claudetype<ext>')` (e.g. `foo.claudetype.ts`, so language mode follows the extension), written with `model.displayText`, opened with `preview: false`. Deleted (with its folder) when the session ends; the tab is closed.
 - While open, the controller registers the `type` command: if the active editor's document is this session's document, call `handleType(args.text)` per character; otherwise forward to `default:type`. Disposed when the session ends.
-- Keybindings in `package.json`, all with `when: "claudetype.typing"`: `enter` → `claudetype.typeNewline`; `tab`, `backspace`, `delete`, `ctrl+v`/`cmd+v`, `ctrl+x`/`cmd+x`, `shift+insert` → `claudetype.blocked` (no-op). Context key `claudetype.typing` is true iff the active editor shows the session document.
+- Keybindings in `package.json`, all with `when: "claudetype.typing"`: `enter` → `claudetype.typeNewline`; `backspace` → `claudetype.backspace`; `tab`, `delete`, `ctrl+backspace`/`alt+backspace`, `ctrl+v`/`cmd+v`, `ctrl+x`/`cmd+x`, `shift+insert` → `claudetype.blocked` (no-op). Context key `claudetype.typing` is true iff the active editor shows the session document.
 - `onDidChangeTextDocument` on the session document: replace the full range with `model.displayText` and save (guard flag suppresses the echo event).
-- Decorations: ghost `opacity: '0.35'`; deleted `textDecoration: 'line-through'`, `opacity: '0.6'`, color `new ThemeColor('errorForeground')`; wrong key → background `new ThemeColor('inputValidation.errorBackground')` on the expected character for 300 ms. Selection is set to `model.cursor` and revealed (`InCenterIfOutsideViewport`) after each keystroke.
+- Decorations: ghost `opacity: '0.35'`; deleted `textDecoration: 'line-through'`, `opacity: '0.6'`, color `new ThemeColor('errorForeground')`; pending `model.errors` → a `before` decoration on a zero-width range at `model.cursor` with `contentText` = errors (each `\n` shown as `↵`), color `new ThemeColor('errorForeground')`, background `new ThemeColor('inputValidation.errorBackground')`. While errors are pending the status bar reads `$(keyboard) ClaudeType <typed>/<total> — backspace <n>`. (Caret placement relative to the injected red text is cosmetic; put it after the red text if VS Code allows, otherwise leave it.) Selection is set to `model.cursor` and revealed (`InCenterIfOutsideViewport`) after each keystroke.
 - Status bar: `$(keyboard) ClaudeType <typed>/<total>` and a `$(close) Reject` item bound to `claudetype.cancelSession`.
 - When `model.isComplete` after a keystroke, resolve `'completed'`. If `model.total === 0` on open (deletion only), show an info message `ClaudeType: apply the deletion in <name>?` with buttons `Apply` / `Reject` → `'completed'` / `'cancelled'`.
 - Closing the session tab (via `window.tabGroups.onDidChangeTabs`) resolves `'closed'`.
@@ -289,10 +311,15 @@ test('binds loopback only', async () => {
 - [ ] **Step 2: Write failing tests**
 
 ```ts
-test('typing correct chars advances, wrong chars do not, Enter via typeNewline', async () => {
+test('mistakes must be backspaced; correct chars advance; Enter via typeNewline', async () => {
   const model = new TypingModel([{ kind: 'added', text: 'ab' }, { kind: 'added', text: 'c' }]);
   const c = await TypingController.open(model, fixturePath('x.ts'));
-  await vscode.commands.executeCommand('type', { text: 'z' }); assert.strictEqual(model.typed, 0);
+  await vscode.commands.executeCommand('type', { text: 'z' }); assert.strictEqual(model.errors, 'z');
+  await vscode.commands.executeCommand('type', { text: 'a' }); assert.strictEqual(model.typed, 0);
+  await vscode.commands.executeCommand('claudetype.backspace');
+  await vscode.commands.executeCommand('claudetype.backspace');
+  assert.strictEqual(model.errors, '');
+  assert.strictEqual(c.document.getText(), model.displayText);   // red text never enters the document
   await vscode.commands.executeCommand('type', { text: 'ab' }); assert.strictEqual(model.typed, 2);
   await vscode.commands.executeCommand('claudetype.typeNewline');
   await vscode.commands.executeCommand('type', { text: 'c' });
@@ -424,6 +451,6 @@ test('invalid JSON is left alone', async () => {
 - [ ] **Step 2: Run** `npx vitest run test/unit/claudeCode.test.ts` — FAIL.
 - [ ] **Step 3: Implement** `src/setup/claudeCode.ts` (parse both files before writing either). In `src/extension.ts`: register `claudetype.setupClaudeCode` → `writeClaudeCodeConfig(root, serverUrl)`, then info message `ClaudeType: Claude Code configured. Restart Claude Code in this folder to pick it up.`; register `vscode.lm.registerMcpServerDefinitionProvider('claudetype', { provideMcpServerDefinitions: () => [new vscode.McpHttpServerDefinition('ClaudeType', vscode.Uri.parse(serverUrl))] })`.
 - [ ] **Step 4: Verify the tool-call timeout.** Look up in the Claude Code docs (code.claude.com) how long it waits on an MCP tool call and which setting or env var extends it (expected: `MCP_TOOL_TIMEOUT`). Confirm by running a real proposal from Claude Code and waiting past 2 minutes before finishing. Record the finding in the README.
-- [ ] **Step 5: Write `README.md`**: what it does (one paragraph); setup for Claude Code (run the command; restart; set the timeout from Step 4); setup for Copilot agent mode (server appears automatically; untick its built-in edit tools in the tools picker); Cline (add the server URL manually; disable its file-edit tools); how a session works (faded text, Enter for newlines, Reject button, closing the tab rejects); known gaps: agents can still change files through shell commands, conflicts with other extensions that override `type` (e.g. VSCodeVim) while a session is open, no delete/rename.
+- [ ] **Step 5: Write `README.md`**: what it does (one paragraph); setup for Claude Code (run the command; restart; set the timeout from Step 4); setup for Copilot agent mode (server appears automatically; untick its built-in edit tools in the tools picker); Cline (add the server URL manually; disable its file-edit tools); how a session works (faded text, Enter for newlines, red mistakes that must be backspaced, Reject button, closing the tab rejects); known gaps: agents can still change files through shell commands, conflicts with other extensions that override `type` (e.g. VSCodeVim) while a session is open, no delete/rename.
 - [ ] **Step 6: Run** `npm test` — PASS.
 - [ ] **Step 7: Commit** `feat: add agent setup command, Copilot MCP provider and README`

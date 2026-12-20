@@ -84,8 +84,11 @@ and own it. It is a personal discipline/goof tool, not a compliance product.
   The ghost text is rendered over/within it.
 - The agent's new or changed lines appear as faded ghost text. Each correctly
   typed character turns solid.
-- A wrong character is flagged, and the developer cannot advance past it until
-  it's corrected.
+- A wrong character appears in red at the cursor, typing-tutor style. Further
+  keys after a mistake also appear in red, even if they would have been right.
+  The developer must Backspace away every red character before typing can
+  continue. Backspace only removes red characters; it can't un-type correctly
+  typed ones.
 - **Paste is blocked** in the session.
 - **Leading whitespace/indentation is filled in automatically**; the developer
   types everything else (names, symbols, logic).

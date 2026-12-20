@@ -21,7 +21,17 @@
         }
       }
     },
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "claudetype",
+        "label": "ClaudeType"
+      }
+    ],
     "commands": [
+      {
+        "command": "claudetype.setupClaudeCode",
+        "title": "ClaudeType: Set up Claude Code for this workspace"
+      },
       {
         "command": "claudetype.typeNewline",
         "title": "ClaudeType: Type Newline"

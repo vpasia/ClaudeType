@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { portForWorkspace } from './core/port';
 import { RunningMcpServer, startMcpServer } from './mcp/server';
+import { writeClaudeCodeConfig } from './setup/claudeCode';
 import { SessionManager } from './session/sessionManager';
 import { registerSessionCommands } from './session/typingController';
 
@@ -32,7 +33,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<Claude
     }
     return undefined;
   }
-  return { sessionManager, serverUrl: server.url };
+  const serverUrl = server.url;
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('claudetype.setupClaudeCode', async () => {
+      try {
+        await writeClaudeCodeConfig(folder.uri.fsPath, serverUrl);
+        void vscode.window.showInformationMessage(
+          'ClaudeType: Claude Code configured. Restart Claude Code in this folder to pick it up.');
+      } catch (e) {
+        void vscode.window.showErrorMessage(`ClaudeType: ${(e as Error).message}`);
+      }
+    }),
+    vscode.lm.registerMcpServerDefinitionProvider('claudetype', {
+      provideMcpServerDefinitions: () => [new vscode.McpHttpServerDefinition('ClaudeType', vscode.Uri.parse(serverUrl))],
+    }),
+  );
+  return { sessionManager, serverUrl };
 }
 
 export async function deactivate(): Promise<void> {

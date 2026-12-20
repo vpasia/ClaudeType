@@ -30,6 +30,10 @@ const NEW_FILE_DESCRIPTION =
   'Create a new file. The developer must retype it by hand in ClaudeType before it is written. Blocks until they finish or reject. Paths are relative to the workspace root.';
 const EDIT_DESCRIPTION =
   'Edit an existing file by exact text replacement; each old_text must match exactly once. The developer must retype the changed lines by hand before the edit is written. Blocks until they finish or reject.';
+// Sent at connect time; Claude Code puts it in the agent's system prompt. Without it, agents whose
+// Write/Edit tools are denied don't connect these tools with writing files and fall back to the shell.
+const SERVER_INSTRUCTIONS =
+  'ClaudeType is how files get written in this workspace. Built-in Write/Edit tools are disabled on purpose: to create a file call propose_new_file, to change a file call propose_edit. The developer retypes each proposal by hand, so a call can take minutes; wait for its result. Do not create or modify files through shell commands.';
 
 type ToolExtra = {
   signal: AbortSignal;
@@ -76,7 +80,7 @@ export async function startMcpServer(opts: StartMcpServerOptions): Promise<Runni
   }
 
   function createMcpServer(): McpServer {
-    const server = new McpServer({ name: 'claudetype', version: '0.0.1' });
+    const server = new McpServer({ name: 'claudetype', version: '0.0.1' }, { instructions: SERVER_INSTRUCTIONS });
     server.registerTool(
       'propose_new_file',
       { description: NEW_FILE_DESCRIPTION, inputSchema: { path: z.string(), content: z.string() } },

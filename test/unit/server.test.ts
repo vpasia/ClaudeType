@@ -40,6 +40,14 @@ test('lists both tools', async () => {
   expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual(['propose_edit', 'propose_new_file']);
 });
 
+test('tells the agent at connect time that ClaudeType is how files get written', async () => {
+  const { client } = await setup({ handle: async () => 'x' });
+  const instructions = client.getInstructions() ?? '';
+  expect(instructions).toContain('propose_new_file');
+  expect(instructions).toContain('propose_edit');
+  expect(instructions).toContain('shell');
+});
+
 test('blocks until handler resolves and maps edit arguments', async () => {
   const d = deferredHandler();
   const { client } = await setup(d.handler);

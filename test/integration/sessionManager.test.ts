@@ -94,14 +94,17 @@ suite('SessionManager', () => {
     assert.strictEqual(read('a.ts'), 'one\n');
   });
 
-  test('closing the tab → rejected by developer', async () => {
+  test('closing the tab → rejected by developer, next queued proposal opens', async () => {
     const r = mgr.handle({ kind: 'create', path: 'n.ts', content: 'hi\n' }, signal());
+    const r2 = mgr.handle({ kind: 'create', path: 'p2.ts', content: 'bb\n' }, signal());
     const c = await session();
     const tabs = vscode.window.tabGroups.all.flatMap(g => g.tabs).filter(
       t => t.input instanceof vscode.TabInputText && t.input.uri.toString() === c.document.uri.toString());
     await vscode.window.tabGroups.close(tabs);
     assert.strictEqual(await r, 'rejected by developer');
     assert.ok(!fs.existsSync(abs('n.ts')));
+    await typeAll('bb', c);
+    assert.strictEqual(await r2, 'applied: p2.ts');
   });
 
   test('real file changed during session → rejected changed', async () => {
@@ -163,7 +166,7 @@ suite('SessionManager', () => {
       const c1 = await session();
       ac.abort();
       assert.strictEqual(await c1.done, 'cancelled');
-      await r1;
+      assert.strictEqual(await r1, 'rejected by developer');
       assert.strictEqual(shown, 'ClaudeType: the agent stopped waiting; session closed.');
       assert.ok(!fs.existsSync(abs('p1.ts')));
       await typeAll('bb', c1);

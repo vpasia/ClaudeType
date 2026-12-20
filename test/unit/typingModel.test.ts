@@ -88,4 +88,45 @@ describe('typingModel', () => {
     m.type('a');
     expect(m.ghostRanges()).toEqual([{ start: 1, end: 2 }]);
   });
+
+  test('skipLine completes the current line and its newline', () => {
+    const m = new TypingModel([{ kind: 'added', text: 'abc' }, { kind: 'added', text: 'de' }]);
+    m.type('a');
+    expect(m.skipLine()).toBe(true);
+    expect(m.typed).toBe(4);
+    expect(m.cursor).toBe(4);
+  });
+  test('skipLine from the line break skips only the line break', () => {
+    const m = new TypingModel([{ kind: 'added', text: 'ab' }, { kind: 'added', text: 'cd' }]);
+    m.type('a'); m.type('b');
+    m.skipLine();
+    expect(m.cursor).toBe(3);
+    expect(m.typed).toBe(3);
+  });
+  test('skipLine lands on the next added line past context and deleted lines', () => {
+    const m = new TypingModel([
+      { kind: 'added', text: 'ab' }, { kind: 'context', text: 'ctx' },
+      { kind: 'deleted', text: 'old' }, { kind: 'added', text: '  xy' },
+    ]);
+    m.skipLine();
+    expect(m.cursor).toBe(13);
+  });
+  test('skipLine clears pending mistakes', () => {
+    const m = new TypingModel([{ kind: 'added', text: 'ab' }, { kind: 'added', text: 'c' }]);
+    m.type('z'); m.type('q');
+    m.skipLine();
+    expect(m.errors).toBe('');
+    expect(m.cursor).toBe(3);
+  });
+  test('skipLine on the last line completes; further skips are no-ops', () => {
+    const m = new TypingModel([{ kind: 'added', text: 'ab' }]);
+    expect(m.skipLine()).toBe(true);
+    expect(m.isComplete).toBe(true);
+    expect(m.skipLine()).toBe(false);
+    expect(m.errors).toBe('');
+  });
+  test('skipLine with nothing to type is a no-op', () => {
+    const m = new TypingModel(buildDisplay('a\nb\n', 'a\n'));
+    expect(m.skipLine()).toBe(false);
+  });
 });

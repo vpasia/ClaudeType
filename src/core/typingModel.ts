@@ -89,6 +89,16 @@ export class TypingModel {
     return true;
   }
 
+  /** Completes the cursor's display line, including its typable line break, and clears pending mistakes. */
+  skipLine(): boolean {
+    if (this.isComplete) { return false; }
+    const nl = this.displayText.indexOf('\n', this.cursor);
+    const end = nl === -1 ? this.displayText.length : nl;
+    this._errors = '';
+    while (this._typed < this.total && this.typable[this._typed] <= end) { this._typed++; }
+    return true;
+  }
+
   ghostRanges(): OffsetRange[] {
     const cursor = this.cursor;
     const offsets = [

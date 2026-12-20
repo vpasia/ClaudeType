@@ -60,6 +60,68 @@ suite('TypingController', () => {
     assert.strictEqual(model.errors, '');
   });
 
+  test('a multi-character type that completes mid-string still completes', async () => {
+    const model = new TypingModel([{ kind: 'added', text: 'abc' }]);
+    const c = await open(model);
+    await vscode.commands.executeCommand('type', { text: 'ab' });
+    await vscode.commands.executeCommand('type', { text: 'cX' });
+    assert.strictEqual(await c.done, 'completed');
+    assert.strictEqual(model.errors, '');
+  });
+
+  test('external edits are reverted without running save participants', async () => {
+    const files = vscode.workspace.getConfiguration('files');
+    await files.update('insertFinalNewline', true, vscode.ConfigurationTarget.Global);
+    await files.update('trimTrailingWhitespace', true, vscode.ConfigurationTarget.Global);
+    try {
+      const model = new TypingModel([{ kind: 'added', text: 'foo  ' }, { kind: 'context', text: 'bar' }]);
+      assert.strictEqual(model.displayText, 'foo  \nbar');
+      const c = await open(model);
+      assert.strictEqual(c.document.getText(), model.displayText);
+      let settled = false;
+      void c.done.then(() => { settled = true; });
+      const edit = new vscode.WorkspaceEdit();
+      edit.insert(c.document.uri, new vscode.Position(1, 0), 'PASTED');
+      await vscode.workspace.applyEdit(edit);
+      await waitFor(() => c.document.getText() === model.displayText && !c.document.isDirty);
+      await new Promise(r => setTimeout(r, 300));
+      assert.strictEqual(c.document.getText(), model.displayText);
+      assert.strictEqual(settled, false);
+    } finally {
+      await files.update('insertFinalNewline', undefined, vscode.ConfigurationTarget.Global);
+      await files.update('trimTrailingWhitespace', undefined, vscode.ConfigurationTarget.Global);
+    }
+  });
+
+  test('a document that keeps changing cancels the session after 3 rounds', async () => {
+    const original = vscode.window.showWarningMessage;
+    let warned = '';
+    (vscode.window as { showWarningMessage: unknown }).showWarningMessage =
+      async (msg: string) => { warned = msg; return undefined; };
+    const model = new TypingModel([{ kind: 'added', text: 'abc' }]);
+    const c = await open(model);
+    // a misbehaving "extension" that re-edits the file every time it is restored
+    const meddler = vscode.workspace.onDidChangeTextDocument(e => {
+      if (e.document === c.document && e.document.getText() === model.displayText) {
+        // Racing the controller's own edits makes VS Code log "IGNORING workspace edit"; that is expected here.
+        const edit = new vscode.WorkspaceEdit();
+        edit.insert(c.document.uri, new vscode.Position(0, 0), 'Z');
+        void vscode.workspace.applyEdit(edit);
+      }
+    });
+    try {
+      const edit = new vscode.WorkspaceEdit();
+      edit.insert(c.document.uri, new vscode.Position(0, 0), 'Z');
+      await vscode.workspace.applyEdit(edit);
+      assert.strictEqual(await c.done, 'cancelled');
+      assert.strictEqual(warned, 'ClaudeType: the session file kept changing (a formatter or extension?); session cancelled.');
+      current = undefined;
+    } finally {
+      meddler.dispose();
+      (vscode.window as { showWarningMessage: unknown }).showWarningMessage = original;
+    }
+  });
+
   test('external edits are reverted', async () => {
     const model = new TypingModel([{ kind: 'added', text: 'hello' }]);
     const c = await open(model);

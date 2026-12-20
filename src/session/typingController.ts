@@ -8,6 +8,11 @@ import { OffsetRange, TypingModel } from '../core/typingModel';
 export type ControllerOutcome = 'completed' | 'cancelled' | 'closed';
 
 const CONTEXT_KEY = 'claudetype.typing';
+// Saves the active editor with skipSaveParticipants (no format, trim or final-newline on save).
+const SAVE_WITHOUT_PARTICIPANTS = 'workbench.action.files.saveWithoutFormatting';
+// Reverts that follow each other within this window count as one unconverged run.
+const REVERT_WINDOW_MS = 500;
+const MAX_REVERT_ROUNDS = 3;
 
 // Controllers whose session is still open. The `type` override is registered while this is non-empty.
 const live = new Set<TypingController>();
@@ -42,6 +47,12 @@ function removeLive(c: TypingController): void {
   updateContext();
 }
 
+/** Saves `doc` (which must be in the active editor) without running save participants. */
+async function saveWithoutParticipants(doc: vscode.TextDocument): Promise<void> {
+  if (vscode.window.activeTextEditor?.document !== doc) { return; }
+  await vscode.commands.executeCommand(SAVE_WITHOUT_PARTICIPANTS);
+}
+
 function nonEmpty(ranges: OffsetRange[]): OffsetRange[] {
   return ranges.filter(r => r.end > r.start);
 }
@@ -52,6 +63,8 @@ export class TypingController implements vscode.Disposable {
   private finished = false;
   private reverting = false;
   private revertAgain = false;
+  private revertRounds = 0;
+  private lastRevertEnd = 0;
   private readonly disposables: vscode.Disposable[] = [];
   private readonly ghostType = vscode.window.createTextEditorDecorationType({ opacity: '0.35' });
   private readonly deletedType = vscode.window.createTextEditorDecorationType({
@@ -107,10 +120,11 @@ export class TypingController implements vscode.Disposable {
     // Offsets in the model assume '\n'; a newline-free file may open as CRLF on Windows.
     if (document.eol !== vscode.EndOfLine.LF) {
       await editor.edit(b => b.setEndOfLine(vscode.EndOfLine.LF));
-      await document.save();
+      await saveWithoutParticipants(document);
     }
     const c = new TypingController(model, document, name, tempDir);
     addLive(c);
+    if (document.getText() !== model.displayText) { await c.revert(); }
     c.redraw(true);
     c.progressItem.show();
     c.rejectItem.show();
@@ -119,8 +133,9 @@ export class TypingController implements vscode.Disposable {
   }
 
   handleType(text: string): void {
+    if (this.finished || this.model.isComplete) { return; }
     for (const ch of text) {
-      if (this.finished || this.model.isComplete) { return; }
+      if (this.model.isComplete) { break; }
       this.model.type(ch);
     }
     this.redraw(true);
@@ -153,25 +168,42 @@ export class TypingController implements vscode.Disposable {
     return tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === this.document.uri.toString();
   }
 
+  /**
+   * Restores the document to `displayText`. Saves only without save participants, and only when the
+   * session editor is active (otherwise the document is left dirty). If the document keeps diverging
+   * for more than MAX_REVERT_ROUNDS consecutive rounds, the session is cancelled.
+   */
   private async revert(): Promise<void> {
     if (this.finished) { return; }
     if (this.reverting) { this.revertAgain = true; return; }
     this.reverting = true;
+    if (Date.now() - this.lastRevertEnd > REVERT_WINDOW_MS) { this.revertRounds = 0; }
     try {
       do {
         this.revertAgain = false;
         if (this.document.getText() !== this.model.displayText) {
+          if (++this.revertRounds > MAX_REVERT_ROUNDS) {
+            void vscode.window.showWarningMessage(
+              'ClaudeType: the session file kept changing (a formatter or extension?); session cancelled.');
+            this.cancel();
+            return;
+          }
           const edit = new vscode.WorkspaceEdit();
           const end = this.document.positionAt(this.document.getText().length);
           edit.replace(this.document.uri, new vscode.Range(new vscode.Position(0, 0), end), this.model.displayText);
           await vscode.workspace.applyEdit(edit);
         }
-      } while (this.revertAgain && !this.finished);
-      if (!this.finished && this.document.isDirty) { await this.document.save(); }
+        if (!this.finished && this.document.isDirty && this.isActive()) { await saveWithoutParticipants(this.document); }
+      } while (!this.finished && (this.revertAgain || this.document.getText() !== this.model.displayText));
     } finally {
       this.reverting = false;
+      this.lastRevertEnd = Date.now();
     }
     this.redraw(false);
+  }
+
+  private isActive(): boolean {
+    return vscode.window.activeTextEditor?.document === this.document;
   }
 
   private redraw(moveCursor: boolean): void {
@@ -209,7 +241,14 @@ export class TypingController implements vscode.Disposable {
     try {
       const tabs = vscode.window.tabGroups.all.flatMap(g => g.tabs).filter(t => this.isSessionTab(t));
       if (tabs.length > 0) {
-        if (this.document.isDirty) { await this.document.save(); }
+        if (this.document.isDirty) {
+          // Avoid the unsaved-changes prompt on close without running save participants:
+          // bring the session editor forward and save it participant-free.
+          if (!this.isActive()) {
+            await vscode.window.showTextDocument(this.document, { preview: false, viewColumn: tabs[0].group.viewColumn });
+          }
+          await saveWithoutParticipants(this.document);
+        }
         await vscode.window.tabGroups.close(tabs);
       }
     } catch {

@@ -62,3 +62,6 @@ curl -s "${H[@]}" -H "mcp-session-id: $SID" "$URL" -d '{"jsonrpc":"2.0","method"
 # 3. list the tools
 curl -s "${H[@]}" -H "mcp-session-id: $SID" "$URL" -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 ```
+
+## Design & Development
+Built with assistance from Claude Code, with the concept, design, user experience, and overall workflow independently designed.

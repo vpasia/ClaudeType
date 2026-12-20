@@ -7,10 +7,11 @@ ClaudeType is a VS Code extension that makes you retype code that an AI agent pr
 ### Claude Code
 
 1. Open the workspace in VS Code and run **ClaudeType: Set up Claude Code for this workspace**. It merges `.mcp.json` (adds the `claudetype` HTTP server) and `.claude/settings.local.json` (denies `Edit`, `Write`, `MultiEdit`, `NotebookEdit` so the agent has to go through ClaudeType). Existing entries are kept. If either file is not valid JSON, nothing is written.
-2. Restart Claude Code in this folder.
+2. Restart Claude Code in this folder. Claude Code will ask you to approve the project `.mcp.json` server (`claudetype`) and, on first use, the `mcp__claudetype__*` tools.
 3. Extend the tool-call timeout, because typing takes a while. Per the [Claude Code MCP docs](https://code.claude.com/docs/en/mcp) (not confirmed by a live run):
    - `MCP_TOOL_TIMEOUT` (milliseconds) sets the overall limit across servers; unset, the documented limit is about 28 hours. A per-server `"timeout"` (at least 1000 ms) in `.mcp.json` overrides it.
    - HTTP servers also have an idle limit: a call with no response or progress fails after **five minutes**. Typing sessions can easily exceed that, so set `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0` (no idle limit) before starting Claude Code.
+   - While a call waits, the server sends a progress notification every 10 s, but only if the client supplied a progress token. That may keep Claude Code's idle timer alive; if calls still fail after five minutes, set the variable above.
    - `MCP_TIMEOUT` is different: it only covers server startup/first response.
 
 ### GitHub Copilot (agent mode)
@@ -25,6 +26,9 @@ Add the server URL manually as a Streamable HTTP MCP server, and disable Cline's
 
 - The proposed code is shown as faded text. Type it character by character.
 - Enter types a newline. Backspace is available only to fix mistakes.
+- Indentation, tabs, trailing spaces and non-ASCII characters (emoji, accents, em dashes) are filled in for you; you type only the printable ASCII.
+- Paste, cut, Delete and Tab are blocked.
+- If nothing needs typing (for example a change that only adds a trailing newline), you are asked to apply or reject it. An edit that changes nothing returns `applied` without opening a session.
 - A wrong character appears in red; you must backspace it before continuing.
 - Use the Reject button (or **ClaudeType: Reject Proposal**) to reject. Closing the editor tab also rejects.
 - When you finish, the result goes back to the agent.
@@ -32,10 +36,27 @@ Add the server URL manually as a Streamable HTTP MCP server, and disable Cline's
 ## Known gaps
 
 - Agents can still change files through shell commands.
-- Other extensions that override `type` (for example VSCodeVim) can conflict while a session is open.
+- Other extensions that override `type` (for example VSCodeVim) block sessions: the proposal returns an error until you disable them.
+- Dead keys and IME composition cannot be used in a session.
+- Only UTF-8 files can be edited; other encodings return an error.
 - No delete or rename.
-- A change that only adds or removes a trailing newline (or creates an empty file) shows the "apply the deletion" prompt.
 
 ## Manual check
 
-The server is stateful, so send `initialize` first and reuse the returned `mcp-session-id` header on later requests; a bare `tools/list` returns 400.
+The server is stateful, so send `initialize` first and reuse the returned `mcp-session-id` header on later requests; a bare `tools/list` returns 400. Streamable HTTP also requires `Accept: application/json, text/event-stream`. Replace `<port>` with the server's port (bash):
+
+```sh
+URL=http://127.0.0.1:<port>/mcp
+H=(-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream')
+
+# 1. initialize, capturing the session id from the response headers
+SID=$(curl -s -D - -o /dev/null "${H[@]}" "$URL" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}' \
+  | tr -d '\r' | awk -F': ' 'tolower($1)=="mcp-session-id"{print $2}')
+
+# 2. finish the handshake
+curl -s "${H[@]}" -H "mcp-session-id: $SID" "$URL" -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+
+# 3. list the tools
+curl -s "${H[@]}" -H "mcp-session-id: $SID" "$URL" -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+```

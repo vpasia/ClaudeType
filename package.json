@@ -9,6 +9,83 @@
   "activationEvents": [
     "onStartupFinished"
   ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "claudetype.typeNewline",
+        "title": "ClaudeType: Type Newline"
+      },
+      {
+        "command": "claudetype.backspace",
+        "title": "ClaudeType: Backspace"
+      },
+      {
+        "command": "claudetype.blocked",
+        "title": "ClaudeType: Blocked Key"
+      },
+      {
+        "command": "claudetype.cancelSession",
+        "title": "ClaudeType: Reject Proposal"
+      }
+    ],
+    "keybindings": [
+      {
+        "key": "enter",
+        "command": "claudetype.typeNewline",
+        "when": "editorTextFocus && claudetype.typing"
+      },
+      {
+        "key": "backspace",
+        "command": "claudetype.backspace",
+        "when": "editorTextFocus && claudetype.typing"
+      },
+      {
+        "key": "tab",
+        "command": "claudetype.blocked",
+        "when": "editorTextFocus && claudetype.typing"
+      },
+      {
+        "key": "delete",
+        "command": "claudetype.blocked",
+        "when": "editorTextFocus && claudetype.typing"
+      },
+      {
+        "key": "ctrl+backspace",
+        "command": "claudetype.blocked",
+        "when": "editorTextFocus && claudetype.typing"
+      },
+      {
+        "key": "alt+backspace",
+        "command": "claudetype.blocked",
+        "when": "editorTextFocus && claudetype.typing"
+      },
+      {
+        "key": "ctrl+v",
+        "command": "claudetype.blocked",
+        "when": "editorTextFocus && claudetype.typing"
+      },
+      {
+        "key": "cmd+v",
+        "command": "claudetype.blocked",
+        "when": "editorTextFocus && claudetype.typing"
+      },
+      {
+        "key": "ctrl+x",
+        "command": "claudetype.blocked",
+        "when": "editorTextFocus && claudetype.typing"
+      },
+      {
+        "key": "cmd+x",
+        "command": "claudetype.blocked",
+        "when": "editorTextFocus && claudetype.typing"
+      },
+      {
+        "key": "shift+insert",
+        "command": "claudetype.blocked",
+        "when": "editorTextFocus && claudetype.typing"
+      }
+    ]
+  },
   "scripts": {
     "compile": "tsc -p .",
     "test:unit": "vitest run",

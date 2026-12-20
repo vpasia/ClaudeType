@@ -7,7 +7,7 @@
     "outDir": "out",
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": ["node", "mocha", "vscode"]
   },
   "include": ["src", "test/integration"]
 }

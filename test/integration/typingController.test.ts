@@ -3,19 +3,12 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { TypingModel } from '../../src/core/typingModel';
-import { TypingController, registerSessionCommands } from '../../src/session/typingController';
+import { TypingController } from '../../src/session/typingController';
+import { activateExtension, waitFor } from './helpers';
 
 function fixturePath(name: string): string {
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? __dirname;
   return path.join(folder, name);
-}
-
-async function waitFor(cond: () => boolean, ms = 5000): Promise<void> {
-  const until = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > until) { throw new Error('timed out waiting for condition'); }
-    await new Promise(r => setTimeout(r, 20));
-  }
 }
 
 function sessionTabs(uri: vscode.Uri): vscode.Tab[] {
@@ -25,10 +18,15 @@ function sessionTabs(uri: vscode.Uri): vscode.Tab[] {
 
 suite('TypingController', () => {
   let current: TypingController | undefined;
-  let commands: vscode.Disposable[] = [];
+  let manager: object;
 
-  suiteSetup(() => { commands = registerSessionCommands(() => current); });
-  suiteTeardown(() => { commands.forEach(d => d.dispose()); });
+  // The activated extension owns the session commands; they act on its SessionManager's `active`.
+  // Point that getter at the controller under test (an own property shadows the prototype getter).
+  suiteSetup(async () => {
+    manager = (await activateExtension()).sessionManager;
+    Object.defineProperty(manager, 'active', { get: () => current, configurable: true });
+  });
+  suiteTeardown(() => { if (manager) { delete (manager as { active?: unknown }).active; } });
 
   async function open(model: TypingModel): Promise<TypingController> {
     current = await TypingController.open(model, fixturePath('x.ts'));

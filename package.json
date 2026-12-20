@@ -1,6 +1,7 @@
 {
   "name": "claudetype",
   "displayName": "ClaudeType",
+  "publisher": "claudetype",
   "version": "0.0.1",
   "main": "./out/src/extension.js",
   "engines": {
@@ -10,6 +11,16 @@
     "onStartupFinished"
   ],
   "contributes": {
+    "configuration": {
+      "title": "ClaudeType",
+      "properties": {
+        "claudetype.port": {
+          "type": "number",
+          "default": 0,
+          "description": "Port for the ClaudeType MCP server. 0 derives a stable port from the workspace path."
+        }
+      }
+    },
     "commands": [
       {
         "command": "claudetype.typeNewline",

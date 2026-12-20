@@ -6,6 +6,14 @@ describe('typingModel', () => {
     const lines = buildDisplay('a\nc\n', 'a\nb\nc\n');
     expect(lines).toEqual([{ kind: 'context', text: 'a' }, { kind: 'added', text: 'b' }, { kind: 'context', text: 'c' }]);
   });
+  test('missing trailing newline on the original does not mark the last line changed', () => {
+    expect(buildDisplay('a\nb', 'a\nb\nc\n')).toEqual([
+      { kind: 'context', text: 'a' }, { kind: 'context', text: 'b' }, { kind: 'added', text: 'c' }]);
+  });
+  test('missing trailing newline on the proposal does not mark the last line changed', () => {
+    expect(buildDisplay('a\nb\n', 'z\na\nb')).toEqual([
+      { kind: 'added', text: 'z' }, { kind: 'context', text: 'a' }, { kind: 'context', text: 'b' }]);
+  });
   test('changed line = deleted + added', () => {
     expect(buildDisplay('x = 1\n', 'x = 2\n')).toEqual([{ kind: 'deleted', text: 'x = 1' }, { kind: 'added', text: 'x = 2' }]);
   });

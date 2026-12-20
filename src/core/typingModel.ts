@@ -4,9 +4,14 @@ export type LineKind = 'context' | 'added' | 'deleted';
 export interface DisplayLine { kind: LineKind; text: string }
 export interface OffsetRange { start: number; end: number }
 
+/** A final line without '\n' is the same line as with it; display only, the written text is unaffected. */
+function terminated(text: string): string {
+  return text === '' || text.endsWith('\n') ? text : text + '\n';
+}
+
 export function buildDisplay(original: string, proposed: string): DisplayLine[] {
   const out: DisplayLine[] = [];
-  for (const part of diffLines(original, proposed)) {
+  for (const part of diffLines(terminated(original), terminated(proposed))) {
     if (part.value === '') { continue; }
     const kind: LineKind = part.added ? 'added' : part.removed ? 'deleted' : 'context';
     const texts = part.value.split('\n');

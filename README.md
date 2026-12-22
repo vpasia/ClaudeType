@@ -2,6 +2,29 @@
 
 ClaudeType is a VS Code extension that makes you retype code that an AI agent proposes, like a typing tutor. It runs a local MCP server (`http://127.0.0.1:<port>/mcp`) with two tools, `propose_new_file` and `propose_edit`. Each call blocks until you finish typing the proposal, then returns the result to the agent. The agent proposes and you write the code.
 
+## Build and install
+
+You need Git, Node.js 22 or later (with npm) and VS Code 1.101 or later. The same commands work on Windows, macOS and Linux.
+
+1. Clone the repository and build the extension package:
+
+   ```sh
+   git clone <repo URL>
+   cd ClaudeType
+   npm install
+   npm run package
+   ```
+
+   This creates `claudetype-0.0.1.vsix` in the repository folder (the number follows the `version` in `package.json`). vsce may print a warning suggesting the extension be bundled; it is safe to ignore.
+
+2. Install the `.vsix` in VS Code, either way:
+   - From a terminal: `code --install-extension claudetype-0.0.1.vsix`. On macOS, if `code` is not found, open the Command Palette in VS Code and run **Shell Command: Install 'code' command in PATH** first.
+   - From VS Code: open the Extensions view, click the `…` menu at the top, choose **Install from VSIX…** and pick the file.
+
+3. Run **Developer: Reload Window**, then follow [Setup](#setup) below.
+
+To update, run `git pull`, `npm install` and `npm run package` again, then install the new `.vsix` the same way.
+
 ## Setup
 
 ### Claude Code

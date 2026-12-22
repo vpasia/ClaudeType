@@ -1,0 +1,13 @@
+src/**
+test/**
+out/test/**
+docs/**
+.superpowers/**
+.vscode-test/**
+.vscode-test.mjs
+vitest.config.mts
+tsconfig.json
+CLAUDE.md
+.gitignore
+**/*.map
+*.vsix
